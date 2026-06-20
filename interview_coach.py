@@ -1,15 +1,15 @@
 """
 AI Interview Coach CLI
-Powered by Claude AI - Practice Technical & HR interviews with real-time feedback
+Powered by Groq AI - Practice Technical & HR interviews with real-time feedback
 """
 
-import anthropic
-import time
+import os
 import sys
+from groq import Groq
 
 
 # ─────────────────────────────────────────────
-#  Color helpers (works on Windows too via ANSI)
+#  Color helpers
 # ─────────────────────────────────────────────
 class Color:
     HEADER  = "\033[95m"
@@ -29,58 +29,52 @@ def divider(char="─", length=55):
 
 
 # ─────────────────────────────────────────────
-#  Claude API helper
+#  Groq setup
 # ─────────────────────────────────────────────
-client = anthropic.Anthropic()
+api_key = os.environ.get("GROQ_API_KEY")
+if not api_key:
+    print(c("\n  ❌ GROQ_API_KEY not set!", Color.RED))
+    print(c('  Run: $env:GROQ_API_KEY="your_key_here"', Color.YELLOW))
+    sys.exit(1)
 
-def ask_claude(system_prompt: str, user_message: str) -> str:
-    """Send a message to Claude and return the response."""
-    message = client.messages.create(
-        model="claude-sonnet-4-6",
-        max_tokens=1024,
-        system=system_prompt,
-        messages=[{"role": "user", "content": user_message}]
+client = Groq(api_key=api_key)
+
+def ask_groq(prompt: str) -> str:
+    response = client.chat.completions.create(
+        model="llama-3.3-70b-versatile",
+        messages=[{"role": "user", "content": prompt}],
+        max_tokens=512
     )
-    return message.content[0].text.strip()
+    return response.choices[0].message.content.strip()
 
 
 # ─────────────────────────────────────────────
 #  Question Generator
 # ─────────────────────────────────────────────
-QUESTION_SYSTEM = """You are an expert technical and HR interview coach.
-Generate ONE clear interview question based on the type requested.
-Return ONLY the question itself — no numbering, no explanation, no preamble.
-Make it realistic and challenging but fair."""
-
-def get_question(interview_type: str, asked_questions: list[str]) -> str:
+def get_question(interview_type: str, asked_questions: list) -> str:
     already_asked = "\n".join(asked_questions) if asked_questions else "None"
-    prompt = f"""Generate a {interview_type} interview question.
-Previously asked questions (do NOT repeat these):
-{already_asked}
-
-Return only the question."""
-    return ask_claude(QUESTION_SYSTEM, prompt)
+    prompt = f"""You are an expert interview coach.
+Generate ONE clear {interview_type} interview question.
+Previously asked (do NOT repeat): {already_asked}
+Return ONLY the question, nothing else."""
+    return ask_groq(prompt)
 
 
 # ─────────────────────────────────────────────
 #  Feedback Generator
 # ─────────────────────────────────────────────
-FEEDBACK_SYSTEM = """You are a supportive but honest interview coach.
-Evaluate the candidate's answer to the interview question.
-Structure your feedback as:
-✅ Strengths: what they did well (1-2 points)
-⚠️  Improvements: what could be better (1-2 points)
-💡 Tip: one actionable advice for next time
-
-Keep it concise, friendly, and encouraging. Max 5 sentences total."""
-
 def get_feedback(question: str, answer: str) -> str:
-    prompt = f"""Interview Question: {question}
-
+    prompt = f"""You are a supportive interview coach.
+Question: {question}
 Candidate's Answer: {answer}
 
-Provide structured feedback."""
-    return ask_claude(FEEDBACK_SYSTEM, prompt)
+Give feedback in this format:
+✅ Strengths: (1-2 points)
+⚠️  Improvements: (1-2 points)
+💡 Tip: (one actionable advice)
+
+Keep it concise and encouraging. Max 5 sentences."""
+    return ask_groq(prompt)
 
 
 # ─────────────────────────────────────────────
@@ -93,7 +87,6 @@ def choose_interview_type() -> str:
     print(c("  2", Color.YELLOW) + " → HR & Behavioral")
     print(c("  3", Color.YELLOW) + " → Both (Mixed)")
     print()
-
     while True:
         choice = input(c("  Your choice (1/2/3): ", Color.CYAN)).strip()
         if choice == "1":
@@ -118,11 +111,10 @@ def choose_num_questions() -> int:
 
 
 def run_session():
-    # ── Banner ──
     print()
     divider("═")
     print(c("   🎯  AI INTERVIEW COACH CLI", Color.BOLD + Color.HEADER))
-    print(c("   Practice. Get Feedback. Improve.", Color.CYAN))
+    print(c("   Powered by Groq AI ⚡", Color.CYAN))
     divider("═")
 
     interview_type = choose_interview_type()
@@ -130,11 +122,11 @@ def run_session():
 
     print()
     print(c(f"  🚀 Starting {interview_type} interview — {total_questions} question(s)", Color.GREEN))
-    print(c("  Type your answer and press Enter. Type 'skip' to skip a question.", Color.YELLOW))
+    print(c("  Type your answer and press Enter. Type 'skip' to skip.", Color.YELLOW))
     divider()
 
     asked_questions = []
-    session_log = []
+    answered = 0
 
     for q_num in range(1, total_questions + 1):
         print()
@@ -151,14 +143,8 @@ def run_session():
 
         answer = input(c("  Your Answer: ", Color.GREEN)).strip()
 
-        if answer.lower() == "skip":
-            print(c("  ⏭️  Question skipped.\n", Color.YELLOW))
-            session_log.append({"question": question, "answer": "[Skipped]", "feedback": "[Skipped]"})
-            continue
-
-        if not answer:
-            print(c("  ⚠️  No answer given. Moving on.\n", Color.YELLOW))
-            session_log.append({"question": question, "answer": "[No answer]", "feedback": "[No answer]"})
+        if answer.lower() == "skip" or not answer:
+            print(c("  ⏭️  Skipped.\n", Color.YELLOW))
             continue
 
         print()
@@ -169,21 +155,18 @@ def run_session():
         divider()
         print(c("  📋 FEEDBACK:", Color.BOLD + Color.CYAN))
         print()
-        # indent feedback lines
         for line in feedback.split("\n"):
             print(f"  {line}")
         divider()
-
-        session_log.append({"question": question, "answer": answer, "feedback": feedback})
+        answered += 1
 
         if q_num < total_questions:
             input(c("\n  Press Enter for next question...", Color.YELLOW))
 
-    # ── Session Summary ──
     print()
     divider("═")
     print(c("  🏁  SESSION COMPLETE!", Color.BOLD + Color.GREEN))
-    print(c(f"  You answered {sum(1 for s in session_log if s['answer'] not in ['[Skipped]', '[No answer]'])} / {total_questions} questions.", Color.CYAN))
+    print(c(f"  You answered {answered} / {total_questions} questions.", Color.CYAN))
     divider("═")
 
     again = input(c("\n  Start another session? (y/n): ", Color.YELLOW)).strip().lower()
